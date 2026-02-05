@@ -159,3 +159,54 @@ testuser2:2026-02-05
 4. **Config directories**: Create parent directories before copying (e.g., `~/.config/`, `~/.local/share/`)
 5. **Optional configs**: Only copy waybar/mako if they exist in the source
 6. **Error handling**: Exit with clear error messages if commands fail
+
+## Troubleshooting
+
+### SDDM Lock Screen Doesn't Show User Switcher
+
+**Problem**: When locking your session, SDDM only shows a password prompt without an option to switch users.
+
+**Cause**: This is common when SDDM is configured with autologin. The lock screen shows a simplified interface.
+
+**Solutions**:
+
+1. **Look for the user switcher**: Some SDDM themes have a subtle button/icon to switch users:
+   - Check corners of the lock screen for a user icon or "Switch User" button
+   - Look for a user avatar you can click to see other users
+
+2. **Use the simplest method - Log out**:
+   ```bash
+   # Just log out and select the test user from SDDM
+   # Your session will be preserved, you can switch back later
+   ```
+
+3. **Configure SDDM theme to show user list**:
+
+   Edit `/etc/sddm.conf.d/theme.conf` (create if it doesn't exist):
+   ```ini
+   [Theme]
+   # Your current theme
+   Current=breeze
+
+   # Enable user selection
+   EnableAvatars=true
+   ```
+
+   Then restart SDDM:
+   ```bash
+   sudo systemctl restart sddm
+   ```
+
+4. **Use virtual terminal switching** (advanced):
+   - Press `Ctrl+Alt+F2` to switch to VT2
+   - Login as the test user
+   - Start Hyprland: `uwsm start hyprland-uwsm.desktop`
+   - Press `Ctrl+Alt+F1` to return to your session
+
+### Can't Switch Back to Original User
+
+If you're in the test user session and want to return:
+
+1. **Lock the session**: Your lock screen should show your main user
+2. **Use VT switching**: Press `Ctrl+Alt+F1` (your original session is usually on VT1)
+3. **Log out**: Log out from the test user and select your main user from SDDM

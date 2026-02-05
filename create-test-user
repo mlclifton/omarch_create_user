@@ -408,39 +408,27 @@ cmd_switch() {
         exit 1
     fi
 
-    echo "Switching to test user: $username"
+    echo "To switch to test user '$username', use one of these methods:"
     echo ""
-    echo "Your current session will be locked and SDDM will show the login screen."
-    echo "Log in as '$username' to start a new session."
+    echo "Method 1: Lock and switch (requires SDDM user switcher)"
+    echo "  1. Lock your session (Super+L or lock command)"
+    echo "  2. Look for a 'Switch User' button or user icon in the lock screen"
+    echo "  3. Select '$username' from the user list"
     echo ""
-    echo "To switch back:"
-    echo "  - Lock the test session (triggers SDDM, log back into your account)"
-    echo "  - Or press Ctrl+Alt+F1 to return to your original session's VT"
+    echo "Method 2: Log out and select user (simplest)"
+    echo "  1. Save your work and log out"
+    echo "  2. Select '$username' from the SDDM login screen"
+    echo "  3. Your session will remain and you can switch back later"
     echo ""
-    read -p "Press Enter to continue..."
-
-    # Try loginctl lock-session first
-    if loginctl lock-session 2>/dev/null; then
-        echo "Session locked. SDDM should appear shortly."
-        exit 0
-    fi
-
-    # Fallback: Try D-Bus call to SDDM
-    echo "Trying alternative method..."
-    if busctl call org.freedesktop.DisplayManager /org/freedesktop/DisplayManager/Seat0 \
-        org.freedesktop.DisplayManager.Seat SwitchToGreeter 2>/dev/null; then
-        echo "Switched to greeter."
-        exit 0
-    fi
-
-    # If both methods fail
-    echo "Error: Could not switch to greeter automatically."
+    echo "Method 3: Virtual terminal switching (advanced)"
+    echo "  1. Press Ctrl+Alt+F2 to switch to a new VT"
+    echo "  2. Login as '$username' at the text prompt"
+    echo "  3. Start Hyprland with: uwsm start hyprland-uwsm.desktop"
+    echo "  4. Press Ctrl+Alt+F1 to return to your original session"
     echo ""
-    echo "Manual options:"
-    echo "  1. Lock your session manually (it should trigger SDDM)"
-    echo "  2. Log out and select the test user from SDDM"
-    echo "  3. Use Ctrl+Alt+F2 (or F3, F4...) to switch to another VT"
-    exit 1
+    echo "Note: If your SDDM lock screen doesn't show a user switcher,"
+    echo "      you need to configure your SDDM theme. See README.md"
+    echo "      for configuration instructions."
 }
 
 #=============================================================================
