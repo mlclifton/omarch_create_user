@@ -1,0 +1,496 @@
+#!/usr/bin/env bash
+
+set -euo pipefail
+
+# create-test-user - Manage test user accounts on Hyprland/Wayland Linux
+# Creates test users with the same desktop environment as the primary user
+
+STATE_DIR="${HOME}/.local/share/create-test-user"
+STATE_FILE="${STATE_DIR}/users.list"
+
+#=============================================================================
+# Usage and Help
+#=============================================================================
+
+usage() {
+    cat <<EOF
+Usage: create-test-user <command> [arguments]
+
+Commands:
+    create           Create the next sequential test user (testuser1, testuser2, etc.)
+    list             List all test users created by this script
+    delete <N>       Delete testuserN and their home directory
+    switch <N>       Fast-switch to testuserN without logging out
+
+Examples:
+    sudo create-test-user create       # Create new test user (prompts for password)
+    create-test-user list              # List all test users
+    create-test-user switch 1          # Switch to testuser1
+    sudo create-test-user delete 2     # Delete testuser2
+
+For more information, see the README.md file.
+EOF
+}
+
+#=============================================================================
+# State File Management
+#=============================================================================
+
+# Get the actual user's home directory (handles sudo context)
+get_real_user_home() {
+    if [[ -n "${SUDO_USER:-}" ]]; then
+        eval echo "~${SUDO_USER}"
+    else
+        echo "${HOME}"
+    fi
+}
+
+# Initialize state directory if it doesn't exist
+init_state_dir() {
+    local real_home
+    real_home="$(get_real_user_home)"
+    local state_dir="${real_home}/.local/share/create-test-user"
+
+    if [[ ! -d "$state_dir" ]]; then
+        mkdir -p "$state_dir"
+        # Fix ownership if running as root
+        if [[ -n "${SUDO_USER:-}" ]]; then
+            chown -R "${SUDO_USER}:${SUDO_USER}" "$state_dir"
+        fi
+    fi
+
+    echo "$state_dir"
+}
+
+# Get the state file path
+get_state_file() {
+    local state_dir
+    state_dir="$(init_state_dir)"
+    echo "${state_dir}/users.list"
+}
+
+# Read all users from state file
+# Returns lines in format: username:date
+read_users() {
+    local state_file
+    state_file="$(get_state_file)"
+
+    if [[ -f "$state_file" ]]; then
+        cat "$state_file"
+    fi
+}
+
+# Add a user to the state file
+add_user_to_state() {
+    local username="$1"
+    local state_file
+    state_file="$(get_state_file)"
+    local date
+    date="$(date +%Y-%m-%d)"
+
+    echo "${username}:${date}" >> "$state_file"
+
+    # Fix ownership if running as root
+    if [[ -n "${SUDO_USER:-}" ]]; then
+        chown "${SUDO_USER}:${SUDO_USER}" "$state_file"
+    fi
+}
+
+# Remove a user from the state file
+remove_user_from_state() {
+    local username="$1"
+    local state_file
+    state_file="$(get_state_file)"
+
+    if [[ -f "$state_file" ]]; then
+        # Create temp file without the user
+        grep -v "^${username}:" "$state_file" > "${state_file}.tmp" || true
+        mv "${state_file}.tmp" "$state_file"
+
+        # Fix ownership if running as root
+        if [[ -n "${SUDO_USER:-}" ]]; then
+            chown "${SUDO_USER}:${SUDO_USER}" "$state_file"
+        fi
+    fi
+}
+
+# Get the next sequential user number
+get_next_user_number() {
+    local max_num=0
+    local users
+    users="$(read_users)"
+
+    if [[ -n "$users" ]]; then
+        while IFS=: read -r username _; do
+            # Extract number from testuserN
+            if [[ "$username" =~ ^testuser([0-9]+)$ ]]; then
+                local num="${BASH_REMATCH[1]}"
+                if [[ $num -gt $max_num ]]; then
+                    max_num=$num
+                fi
+            fi
+        done <<< "$users"
+    fi
+
+    echo $((max_num + 1))
+}
+
+#=============================================================================
+# Validation and Error Handling
+#=============================================================================
+
+# Check if running as root
+check_root() {
+    if [[ $EUID -ne 0 ]]; then
+        echo "Error: This command requires root/sudo privileges"
+        echo "Please run: sudo create-test-user $*"
+        exit 1
+    fi
+}
+
+# Get the template user (the real user, not root)
+get_template_user() {
+    if [[ -n "${SUDO_USER:-}" ]]; then
+        echo "${SUDO_USER}"
+    else
+        echo "Error: Cannot determine template user. This command must be run with sudo, not as root directly."
+        exit 1
+    fi
+}
+
+# Validate user number argument
+validate_user_number() {
+    local num="$1"
+
+    if ! [[ "$num" =~ ^[0-9]+$ ]]; then
+        echo "Error: User number must be a positive integer"
+        echo "Got: '$num'"
+        exit 1
+    fi
+
+    if [[ $num -eq 0 ]]; then
+        echo "Error: User number must be greater than 0"
+        exit 1
+    fi
+}
+
+# Check if a user exists
+user_exists() {
+    local username="$1"
+    id "$username" &>/dev/null
+}
+
+# Check if a test user exists (by number)
+test_user_exists() {
+    local num="$1"
+    user_exists "testuser${num}"
+}
+
+#=============================================================================
+# Configuration Copying
+#=============================================================================
+
+# Copy a file or directory if it exists
+copy_if_exists() {
+    local src="$1"
+    local dst="$2"
+    local description="$3"
+
+    if [[ -e "$src" ]]; then
+        echo "  - Copying $description..."
+        local dst_dir
+        dst_dir="$(dirname "$dst")"
+        mkdir -p "$dst_dir"
+        cp -r "$src" "$dst"
+        return 0
+    else
+        echo "  - Skipping $description (not found)"
+        return 1
+    fi
+}
+
+# Copy desktop configurations from template user to test user
+copy_configs() {
+    local template_user="$1"
+    local test_user="$2"
+    local template_home
+    local test_home="/home/${test_user}"
+
+    # Get template user's home directory
+    template_home="$(eval echo "~${template_user}")"
+
+    if [[ ! -d "$template_home" ]]; then
+        echo "Error: Template user home directory not found: $template_home"
+        return 1
+    fi
+
+    # Create base directories
+    mkdir -p "${test_home}/.config"
+    mkdir -p "${test_home}/.local/share"
+
+    # Copy required configurations
+    echo "Copying required configurations..."
+
+    # Hyprland config
+    if ! copy_if_exists "${template_home}/.config/hypr" "${test_home}/.config/hypr" "Hyprland config"; then
+        echo "Warning: Hyprland config not found in template user"
+    fi
+
+    # Omarchy configs
+    copy_if_exists "${template_home}/.config/omarchy" "${test_home}/.config/omarchy" "Omarchy config"
+    copy_if_exists "${template_home}/.local/share/omarchy" "${test_home}/.local/share/omarchy" "Omarchy data"
+
+    # Shell configs
+    copy_if_exists "${template_home}/.bashrc" "${test_home}/.bashrc" "bashrc"
+    copy_if_exists "${template_home}/.bash_profile" "${test_home}/.bash_profile" "bash_profile"
+
+    # XDG and application configs
+    copy_if_exists "${template_home}/.config/mimeapps.list" "${test_home}/.config/mimeapps.list" "default applications"
+    copy_if_exists "${template_home}/.config/user-dirs.dirs" "${test_home}/.config/user-dirs.dirs" "XDG directories"
+
+    # Optional configurations
+    echo "Copying optional configurations..."
+    copy_if_exists "${template_home}/.config/waybar" "${test_home}/.config/waybar" "Waybar config"
+    copy_if_exists "${template_home}/.config/mako" "${test_home}/.config/mako" "Mako config"
+
+    return 0
+}
+
+#=============================================================================
+# Command Functions
+#=============================================================================
+
+cmd_create() {
+    # Check for root access
+    check_root
+
+    # Get the template user
+    local template_user
+    template_user="$(get_template_user)"
+
+    # Get next user number
+    local user_num
+    user_num="$(get_next_user_number)"
+    local username="testuser${user_num}"
+
+    # Check if user already exists
+    if user_exists "$username"; then
+        echo "Error: User '$username' already exists"
+        exit 1
+    fi
+
+    echo "Creating test user: $username"
+    echo "Template user: $template_user"
+    echo ""
+
+    # Create the user
+    echo "Creating system user..."
+    if ! useradd -m -s /usr/bin/bash -G wheel,docker,input "$username"; then
+        echo "Error: Failed to create user"
+        exit 1
+    fi
+
+    # Set password
+    echo ""
+    echo "Set password for $username:"
+    if ! passwd "$username"; then
+        echo "Error: Failed to set password"
+        userdel -r "$username" 2>/dev/null || true
+        exit 1
+    fi
+
+    # Copy configurations
+    echo ""
+    echo "Copying desktop configurations..."
+    if ! copy_configs "$template_user" "$username"; then
+        echo "Error: Failed to copy configurations"
+        userdel -r "$username" 2>/dev/null || true
+        exit 1
+    fi
+
+    # Fix ownership of home directory
+    echo "Setting ownership..."
+    chown -R "${username}:${username}" "/home/${username}"
+
+    # Add to state file
+    add_user_to_state "$username"
+
+    echo ""
+    echo "✓ Test user '$username' created successfully!"
+    echo ""
+    echo "To log in:"
+    echo "  - Lock your session or log out to see SDDM login screen"
+    echo "  - Or use: create-test-user switch $user_num"
+}
+
+cmd_list() {
+    local users
+    users="$(read_users)"
+
+    if [[ -z "$users" ]]; then
+        echo "No test users found."
+        echo ""
+        echo "Create one with: sudo create-test-user create"
+        return 0
+    fi
+
+    echo "Test Users:"
+    echo ""
+    printf "%-15s %-12s %-10s\n" "Username" "Created" "Status"
+    printf "%-15s %-12s %-10s\n" "--------" "-------" "------"
+
+    while IFS=: read -r username date; do
+        if user_exists "$username"; then
+            printf "%-15s %-12s %-10s\n" "$username" "$date" "active"
+        else
+            printf "%-15s %-12s %-10s\n" "$username" "$date" "deleted"
+        fi
+    done <<< "$users"
+}
+
+cmd_delete() {
+    local user_num="$1"
+
+    # Check for root access
+    check_root
+
+    # Validate user number
+    validate_user_number "$user_num"
+
+    local username="testuser${user_num}"
+
+    # Check if user exists
+    if ! user_exists "$username"; then
+        echo "Error: User '$username' does not exist"
+        exit 1
+    fi
+
+    echo "Deleting test user: $username"
+    echo ""
+
+    # Terminate any active sessions
+    echo "Terminating user sessions..."
+    if loginctl terminate-user "$username" 2>/dev/null; then
+        echo "  - Sessions terminated"
+        # Give the system a moment to clean up
+        sleep 1
+    else
+        echo "  - No active sessions"
+    fi
+
+    # Delete the user and home directory
+    echo "Removing user account and home directory..."
+    if ! userdel -r "$username" 2>/dev/null; then
+        echo "Error: Failed to delete user"
+        exit 1
+    fi
+
+    # Remove from state file
+    remove_user_from_state "$username"
+
+    echo ""
+    echo "✓ Test user '$username' deleted successfully!"
+}
+
+cmd_switch() {
+    local user_num="$1"
+
+    # Validate user number
+    validate_user_number "$user_num"
+
+    local username="testuser${user_num}"
+
+    # Check if user exists
+    if ! test_user_exists "$user_num"; then
+        echo "Error: User '$username' does not exist"
+        echo ""
+        echo "Create it first with: sudo create-test-user create"
+        exit 1
+    fi
+
+    echo "Switching to test user: $username"
+    echo ""
+    echo "Your current session will be locked and SDDM will show the login screen."
+    echo "Log in as '$username' to start a new session."
+    echo ""
+    echo "To switch back:"
+    echo "  - Lock the test session (triggers SDDM, log back into your account)"
+    echo "  - Or press Ctrl+Alt+F1 to return to your original session's VT"
+    echo ""
+    read -p "Press Enter to continue..."
+
+    # Try loginctl lock-session first
+    if loginctl lock-session 2>/dev/null; then
+        echo "Session locked. SDDM should appear shortly."
+        exit 0
+    fi
+
+    # Fallback: Try D-Bus call to SDDM
+    echo "Trying alternative method..."
+    if busctl call org.freedesktop.DisplayManager /org/freedesktop/DisplayManager/Seat0 \
+        org.freedesktop.DisplayManager.Seat SwitchToGreeter 2>/dev/null; then
+        echo "Switched to greeter."
+        exit 0
+    fi
+
+    # If both methods fail
+    echo "Error: Could not switch to greeter automatically."
+    echo ""
+    echo "Manual options:"
+    echo "  1. Lock your session manually (it should trigger SDDM)"
+    echo "  2. Log out and select the test user from SDDM"
+    echo "  3. Use Ctrl+Alt+F2 (or F3, F4...) to switch to another VT"
+    exit 1
+}
+
+#=============================================================================
+# Main Entry Point
+#=============================================================================
+
+main() {
+    # Check for at least one argument
+    if [[ $# -eq 0 ]]; then
+        usage
+        exit 1
+    fi
+
+    local command="$1"
+    shift
+
+    case "$command" in
+        create)
+            cmd_create "$@"
+            ;;
+        list)
+            cmd_list "$@"
+            ;;
+        delete)
+            if [[ $# -eq 0 ]]; then
+                echo "Error: delete command requires a user number"
+                echo "Usage: create-test-user delete <N>"
+                exit 1
+            fi
+            cmd_delete "$@"
+            ;;
+        switch)
+            if [[ $# -eq 0 ]]; then
+                echo "Error: switch command requires a user number"
+                echo "Usage: create-test-user switch <N>"
+                exit 1
+            fi
+            cmd_switch "$@"
+            ;;
+        help|-h|--help)
+            usage
+            exit 0
+            ;;
+        *)
+            echo "Error: Unknown command '$command'"
+            echo ""
+            usage
+            exit 1
+            ;;
+    esac
+}
+
+main "$@"
