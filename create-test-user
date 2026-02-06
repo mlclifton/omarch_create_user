@@ -238,7 +238,27 @@ copy_configs() {
 
     # Omarchy configs
     copy_if_exists "${template_home}/.config/omarchy" "${test_home}/.config/omarchy" "Omarchy config"
-    copy_if_exists "${template_home}/.local/share/omarchy" "${test_home}/.local/share/omarchy" "Omarchy data"
+
+    # Copy Omarchy data but exclude .git directory (test users don't need version history)
+    if [[ -d "${template_home}/.local/share/omarchy" ]]; then
+        echo "  - Copying Omarchy data (excluding .git)..."
+        mkdir -p "${test_home}/.local/share"
+        cp -r "${template_home}/.local/share/omarchy" "${test_home}/.local/share/omarchy"
+        # Remove .git directory to save space (test accounts are throwaway)
+        if [[ -d "${test_home}/.local/share/omarchy/.git" ]]; then
+            rm -rf "${test_home}/.local/share/omarchy/.git"
+        fi
+    else
+        echo "  - Skipping Omarchy data (not found)"
+    fi
+
+    # Copy Omarchy icon font if it exists as a file
+    copy_if_exists "${template_home}/.config/omarchy.ttf" "${test_home}/.config/omarchy.ttf" "Omarchy icon font"
+
+    # UWSM session manager config (critical for PATH and environment setup)
+    if ! copy_if_exists "${template_home}/.config/uwsm" "${test_home}/.config/uwsm" "UWSM session config"; then
+        echo "Warning: UWSM config not found - omarchy commands may not be in PATH"
+    fi
 
     # Shell configs
     copy_if_exists "${template_home}/.bashrc" "${test_home}/.bashrc" "bashrc"
@@ -247,11 +267,16 @@ copy_configs() {
     # XDG and application configs
     copy_if_exists "${template_home}/.config/mimeapps.list" "${test_home}/.config/mimeapps.list" "default applications"
     copy_if_exists "${template_home}/.config/user-dirs.dirs" "${test_home}/.config/user-dirs.dirs" "XDG directories"
+    copy_if_exists "${template_home}/.config/environment.d" "${test_home}/.config/environment.d" "systemd environment.d"
 
     # Optional configurations
     echo "Copying optional configurations..."
     copy_if_exists "${template_home}/.config/waybar" "${test_home}/.config/waybar" "Waybar config"
     copy_if_exists "${template_home}/.config/mako" "${test_home}/.config/mako" "Mako config"
+    copy_if_exists "${template_home}/.config/ghostty" "${test_home}/.config/ghostty" "Ghostty terminal config"
+    copy_if_exists "${template_home}/.config/walker" "${test_home}/.config/walker" "Walker launcher config"
+    copy_if_exists "${template_home}/.config/fontconfig" "${test_home}/.config/fontconfig" "Font configuration"
+    copy_if_exists "${template_home}/.config/autostart" "${test_home}/.config/autostart" "XDG autostart applications"
 
     return 0
 }
@@ -408,27 +433,39 @@ cmd_switch() {
         exit 1
     fi
 
-    echo "To switch to test user '$username', use one of these methods:"
+    echo "Switching to test user: $username"
     echo ""
-    echo "Method 1: Lock and switch (requires SDDM user switcher)"
-    echo "  1. Lock your session (Super+L or lock command)"
-    echo "  2. Look for a 'Switch User' button or user icon in the lock screen"
-    echo "  3. Select '$username' from the user list"
+    echo "SDDM will show the login screen where you can select users."
+    echo "Log in as '$username' to start a new session."
     echo ""
-    echo "Method 2: Log out and select user (simplest)"
-    echo "  1. Save your work and log out"
-    echo "  2. Select '$username' from the SDDM login screen"
-    echo "  3. Your session will remain and you can switch back later"
+    echo "To switch back:"
+    echo "  - Lock the test session and select your original user"
+    echo "  - Or press Ctrl+Alt+F1 to return to your original session's VT"
     echo ""
-    echo "Method 3: Virtual terminal switching (advanced)"
-    echo "  1. Press Ctrl+Alt+F2 to switch to a new VT"
-    echo "  2. Login as '$username' at the text prompt"
-    echo "  3. Start Hyprland with: uwsm start hyprland-uwsm.desktop"
-    echo "  4. Press Ctrl+Alt+F1 to return to your original session"
+    read -p "Press Enter to continue..."
+
+    # Use D-Bus to switch to SDDM greeter (shows user chooser)
+    if busctl call --expect-reply=false org.freedesktop.DisplayManager /org/freedesktop/DisplayManager/Seat0 \
+        org.freedesktop.DisplayManager.Seat SwitchToGreeter 2>/dev/null; then
+        echo "Switched to SDDM greeter."
+        exit 0
+    fi
+
+    # Fallback: Try locking the session (but this shows lock screen, not user chooser)
+    echo "Primary method failed, trying session lock as fallback..."
+    if loginctl lock-session 2>/dev/null; then
+        echo "Session locked. You may need to manually switch to the test user."
+        exit 0
+    fi
+
+    # If both methods fail
+    echo "Error: Could not switch to greeter automatically."
     echo ""
-    echo "Note: If your SDDM lock screen doesn't show a user switcher,"
-    echo "      you need to configure your SDDM theme. See README.md"
-    echo "      for configuration instructions."
+    echo "Manual options:"
+    echo "  1. Lock your session manually (it should trigger SDDM)"
+    echo "  2. Log out and select the test user from SDDM"
+    echo "  3. Use Ctrl+Alt+F2 (or F3, F4...) to switch to another VT"
+    exit 1
 }
 
 #=============================================================================

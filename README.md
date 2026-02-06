@@ -1,3 +1,5 @@
+**WARNING:** This repository contains work-in-progress code that may never be finished. It is largely untested and has been generated with assistance from AI tools (Gemini CLI and Claude Code).
+
 # create-test-user
 
 A bash script to manage test user accounts on a Hyprland/Wayland Linux desktop. Test users are created with the same desktop environment configuration as the primary user, enabling quick testing of applications, configurations, or workflows in an isolated user context.
@@ -70,13 +72,20 @@ The following are copied from the source user (template) to the test user:
 |--------|-------------|---------|
 | `~/.config/hypr/` | `/home/testuserN/.config/hypr/` | Hyprland window manager |
 | `~/.config/omarchy/` | `/home/testuserN/.config/omarchy/` | Theme and customizations |
-| `~/.local/share/omarchy/` | `/home/testuserN/.local/share/omarchy/` | Omarchy defaults |
+| `~/.local/share/omarchy/` | `/home/testuserN/.local/share/omarchy/` | Omarchy defaults (excludes .git) |
+| `~/.config/omarchy.ttf` | `/home/testuserN/.config/omarchy.ttf` | Omarchy icon font |
+| `~/.config/uwsm/` | `/home/testuserN/.config/uwsm/` | UWSM session manager (PATH, env vars) |
 | `~/.bashrc` | `/home/testuserN/.bashrc` | Shell configuration |
 | `~/.bash_profile` | `/home/testuserN/.bash_profile` | Bash profile |
 | `~/.config/mimeapps.list` | `/home/testuserN/.config/mimeapps.list` | Default applications |
 | `~/.config/user-dirs.dirs` | `/home/testuserN/.config/user-dirs.dirs` | XDG directories |
+| `~/.config/environment.d/` | `/home/testuserN/.config/environment.d/` | systemd user environment (if exists) |
+| `~/.config/autostart/` | `/home/testuserN/.config/autostart/` | XDG autostart applications (if exists) |
 | `~/.config/waybar/` | `/home/testuserN/.config/waybar/` | Status bar (if exists) |
 | `~/.config/mako/` | `/home/testuserN/.config/mako/` | Notifications (if exists) |
+| `~/.config/ghostty/` | `/home/testuserN/.config/ghostty/` | Terminal emulator (if exists) |
+| `~/.config/walker/` | `/home/testuserN/.config/walker/` | Application launcher (if exists) |
+| `~/.config/fontconfig/` | `/home/testuserN/.config/fontconfig/` | Font configuration (if exists) |
 
 ### Fast User Switching (`switch`)
 
